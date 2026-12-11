@@ -4,6 +4,7 @@ emoji: 🎨
 colorFrom: purple
 colorTo: yellow
 sdk: docker
+app_port: 7860
 pinned: false
 license: mit
 ---
@@ -29,11 +30,11 @@ Sistema de comparación lingüística entre el texto original en griego koiné y
 
 Ver diagramas en [ARCHITECTURE.md](ARCHITECTURE.md).
 
-- **Frontend**: Streamlit (puerto 8501)
+- **Frontend**: Streamlit (puerto 7860 dentro del contenedor; `docker-compose` lo publica en `http://localhost:8501`)
 - **Vector Store**: ChromaDB (persistencia en volumen Docker)
 - **Embeddings**: sentence-transformers (paraphrase-multilingual-MiniLM-L12-v2)
 - **LLM**: Servidor llama.cpp en el host (HTTP, API compatible OpenAI), p. ej. Phi-3 Mini Instruct (GGUF). **No** se ejecuta dentro de Docker.
-- **Lenguaje**: Python 3.11
+- **Lenguaje**: Python 3.14
 
 ## 📋 Requisitos Previos
 
@@ -64,7 +65,7 @@ curl http://localhost:8080/health
 # Esperado: {"status":"ok"}
 ```
 
-La app asume que el endpoint de chat está en `http://host.docker.internal:8080/v1/chat/completions` (configurable con `LLM_BASE_URL` y `LLM_MODEL`).
+La comparación con IA se activa con `LLM_BASE_URL` (por ejemplo `http://host.docker.internal:8080`, ya puesta en `docker-compose.yml`) y `LLM_MODEL`; sin `LLM_BASE_URL` no hay comparación.
 
 ### Paso 2: Procesar los Datos
 
@@ -93,7 +94,7 @@ docker-compose up -d
 
 ### Paso 4: Ingerir los Datos en ChromaDB
 
-Ejecutar el script de ingesta dentro del contenedor:
+Ejecutar el script de ingesta dentro del contenedor (escribe `ntlab_schema.json` al terminar y sale con código 1 si falla algún versículo):
 
 ```bash
 docker-compose exec ntlanguagelab python scripts/ingest.py
@@ -115,17 +116,28 @@ Abre tu navegador en:
 http://localhost:8501
 ```
 
+(El contenedor escucha en el puerto 7860; `docker-compose.yml` lo publica como `8501:7860`. En Hugging Face Spaces, `app_port: 7860`.)
+
 ## 📁 Estructura del Proyecto
 
 ```
 NTLanguageLab/
+├── app.py                   # Entrada de Streamlit (llama a app/main.py)
 ├── app/
-│   ├── main.py              # Streamlit
-│   ├── rag.py               # RAG + ChromaDB
-│   └── llm_client.py        # Cliente HTTP llama.cpp (OpenAI API)
+│   ├── main.py              # Ensambla configuración, búsqueda, LLM y UI
+│   ├── ui.py                # Pantalla Streamlit y estado de «Por concepto»
+│   ├── config.py            # load_settings (única lectura de variables de entorno)
+│   ├── search.py            # SearchService: por referencia y por concepto
+│   ├── store.py             # ChromaVerseStore (datos)
+│   ├── embedder.py          # Modelo de embeddings con candado
+│   ├── llm.py               # Cliente HTTP llama.cpp (errores tipados)
+│   ├── prompts.py           # build_comparison_prompt
+│   └── models.py            # Verse, errores y constantes
 ├── scripts/
 │   ├── process_data.py      # RVR + griego → nt_verses.json
-│   └── ingest.py            # nt_verses.json → ChromaDB
+│   ├── ingest.py            # nt_verses.json → ChromaDB
+│   └── migrate_chroma.py    # export / import de chroma_db (0.4.22 → 1.5.9)
+├── tests/
 ├── data/
 │   ├── es_rvr/              # Reina-Valera 1960
 │   ├── greek_nt/            # Griego koiné (MorphGNT)
@@ -134,6 +146,7 @@ NTLanguageLab/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── requirements.txt
+├── requirements-dev.txt
 ├── README.md
 └── ARCHITECTURE.md
 ```
@@ -144,10 +157,36 @@ NTLanguageLab/
 
 El proyecto usa las siguientes variables (configuradas en `docker-compose.yml`):
 
-- `LLM_BASE_URL`: URL base del servidor llama.cpp (por defecto: `http://host.docker.internal:8080`). Si está vacía o no definida, la app corre en modo solo RAG (sin comparación con IA).
-- `LLM_MODEL`: Nombre del modelo en el servidor (por defecto: `Phi-3 Mini Instruct`)
-- `CHROMA_DB_PATH`: Ruta donde se almacena ChromaDB (por defecto: `/app/chroma_db`)
-- `DISABLE_LLM`: Si es `1`, `true` o `yes`, el LLM no se usa (modo solo RAG).
+- `LLM_BASE_URL`: URL base del servidor llama.cpp, sin `/` final. Sin valor por defecto: si está vacía o no definida, la app corre en modo solo RAG.
+- `LLM_MODEL`: nombre del modelo en el servidor (por defecto `Phi-3 Mini Instruct`).
+- `LLM_TIMEOUT_SECONDS`: espera máxima por respuesta (por defecto `120`; debe ser un entero positivo).
+- `CHROMA_DB_PATH`: carpeta de ChromaDB (por defecto `./chroma_db`; en el contenedor `/app/chroma_db`).
+- `EMBEDDING_MODEL`: modelo de sentence-transformers (por defecto `paraphrase-multilingual-MiniLM-L12-v2`).
+- `DISABLE_LLM`: si es `1`, `true`, `yes` u `on`, el LLM no se usa (modo solo RAG).
+
+Toda la configuración se lee una vez en `app/config.py` (`load_settings`).
+
+### Migrar `chroma_db/` (una sola vez)
+
+La carpeta hecha con chromadb 0.4.22 no abre con la app nueva (chromadb 1.5.9): la app se niega con «Falta migrar chroma_db: ver README». Se exporta con el entorno viejo (Python 3.11, chromadb 0.4.22) y se importa con el nuevo (Python 3.14):
+
+```bash
+# Entorno viejo (chromadb 0.4.22)
+python3 scripts/migrate_chroma.py export --db chroma_db --out export/
+
+# Entorno nuevo (Python 3.14, chromadb 1.5.9): verifica ids, documentos, metadatos y embeddings
+python3 scripts/migrate_chroma.py import --in export/ --db chroma_db_nueva/
+```
+
+El import escribe `ntlab_schema.json` (la marca de migración) y se niega a escribir en un destino con contenido. Guarda la carpeta vieja hasta confirmar que la app abre la nueva.
+
+### Tests y calidad
+
+```bash
+pip install -r requirements-dev.txt
+pytest -q                                  # sin red ni descarga de modelos
+ruff check . && ruff format --check .
+```
 
 ### Volúmenes Docker
 

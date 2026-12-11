@@ -3,7 +3,7 @@ services:
     build: .
     container_name: ntlanguagelab
     ports:
-      - "8501:8501"
+      - "8501:7860"
     volumes:
       - ./chroma_db:/app/chroma_db
       - ./data:/app/data
