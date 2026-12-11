@@ -1,0 +1,10 @@
+[tool.ruff]
+target-version = "py314"
+extend-exclude = ["factory", "export"]
+
+[tool.ruff.lint]
+extend-select = ["E722", "BLE001"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

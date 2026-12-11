@@ -1,8 +1,8 @@
-streamlit==1.28.1
-chromadb==0.4.22
-sentence-transformers>=2.7.0
-huggingface-hub>=0.20.0
-requests==2.31.0
-numpy==1.24.3
-torch>=2.0.0
-transformers>=4.30.0
+streamlit==1.68.0
+chromadb==1.5.9
+sentence-transformers==6.3.0
+huggingface-hub==2.7.0
+requests==2.34.2
+numpy==2.5.5
+torch==2.15.0
+transformers==5.27.1

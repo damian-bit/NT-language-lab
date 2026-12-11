@@ -1,38 +1,33 @@
-FROM python:3.11-slim
+FROM python:3.14-slim
 
-WORKDIR /app
-
-# Instalar dependencias del sistema necesarias para compilación
 RUN apt-get update && apt-get install -y \
     build-essential \
     g++ \
     && rm -rf /var/lib/apt/lists/*
 
-# Copiar requirements primero para aprovechar cache de Docker
-COPY requirements.txt .
+# Hugging Face Spaces runs the container as user 1000
+RUN useradd -m -u 1000 user
+ENV HOME=/home/user
+WORKDIR /app
 
-# Instalar dependencias de Python
-# Usar --no-cache-dir para reducir tamaño de imagen
+COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-# Copiar código de la aplicación
-COPY app/ ./app/
-COPY scripts/ ./scripts/
+COPY --chown=1000:1000 app.py ./
+COPY --chown=1000:1000 app/ ./app/
+COPY --chown=1000:1000 scripts/ ./scripts/
+COPY --chown=1000:1000 chroma_db/ ./chroma_db/
 
-# Copiar base de datos persistente (necesario para HF Spaces)
-COPY chroma_db/ ./chroma_db/
-
-# Hugging Face Spaces usa el puerto 7860; en local usamos 8501 por defecto
-ENV PORT=8501
+ENV PORT=7860
 EXPOSE 7860
 
-# Variables de entorno por defecto (llama.cpp en el host)
 ENV LLM_BASE_URL=http://host.docker.internal:8080
 ENV LLM_MODEL="Phi-3 Mini Instruct"
 ENV CHROMA_DB_PATH=/app/chroma_db
 ENV PYTHONPATH=/app
 ENV DISABLE_LLM=1
 
-# PORT=7860 lo inyecta Hugging Face; en local queda 8501
-CMD ["sh", "-c", "streamlit run app/main.py --server.port=${PORT} --server.address=0.0.0.0"]
+USER 1000
+
+CMD ["sh", "-c", "streamlit run app.py --server.port=${PORT} --server.address=0.0.0.0"]
